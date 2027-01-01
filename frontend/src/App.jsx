@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { canonicalUrlIdentity } from "./urlIdentity";
-import { replaceProviderSearchSources } from "./sourceState";
+import { providerResponseToCards, replaceProviderSearchSources } from "./sourceState";
 import { groupSourcesByCanonicalUrl } from "./sourceGroups";
 import { formatFreshness, formatOriginalDate } from "./sourceMetadata.js";
 import { apiUrl } from "./api.js";
@@ -50,7 +50,7 @@ function SourceCard({ source, groupedSources, index, onChange, onRemove, origina
     <article className="source-card">
       <div className="source-card-head">
         <div className="source-number">{String(index + 1).padStart(2, "0")}</div>
-        <div><strong>Source input</strong><span>{source.provenance === "external_json" ? "Externally supplied JSON · not independently verified" : source.provenance === "provider" ? "Tavily search result · review before analysis" : "Paste a search result and its extracted passage"}</span></div>
+        <div><strong>Source input</strong><span>{source.provenance === "external_json" ? "Externally supplied JSON · not independently verified" : source.provenance === "provider" ? `${source.provider_name || "Search provider"} result · review before analysis` : "Paste a search result and its extracted passage"}</span></div>
         <button className="text-button remove-button" type="button" onClick={() => onRemove(groupedSources.map((item) => item.id))} aria-label={`Remove source ${index + 1}`}>Remove</button>
       </div>
       <div className="source-fields">
@@ -69,7 +69,7 @@ function SourceCard({ source, groupedSources, index, onChange, onRemove, origina
         </>}
       </div>
       {groupedSources.length > 1 && <details className="source-record-details"><summary>{groupedSources.length} records grouped by canonical URL</summary>{groupedSources.map((item) => <p key={item.id}><a href={item.url} target="_blank" rel="noreferrer">{item.url}</a><br />{item.provenance} · published {item.published_at || "unknown"} · fetch {item.fetch_status} · extraction {item.extraction_status}</p>)}</details>}
-      {originalDocuments.map((document, documentIndex) => <details className="original-document" key={`${document.provenance}-${documentIndex}`}><summary>View original extracted content · {document.provenance}</summary><pre>{document.raw_content}</pre></details>)}
+      {originalDocuments.map((document, documentIndex) => <details className="original-document" key={`${document.provenance}-${documentIndex}`}><summary>View original provider content · {document.provenance}</summary><pre>{document.raw_content}</pre></details>)}
     </article>
   );
 }
@@ -96,6 +96,9 @@ function App() {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [searchSummary, setSearchSummary] = useState(null);
+  const [produckSearching, setProduckSearching] = useState(false);
+  const [produckError, setProduckError] = useState("");
+  const [produckNotice, setProduckNotice] = useState(null);
 
   const passages = useMemo(() => sources.filter((source) => source.url.trim() && source.passage.trim()), [sources]);
   const updateSource = (id, next) => setSources((items) => items.map((item) => item.id === id ? next : item));
@@ -116,7 +119,9 @@ function App() {
 
     setSearching(true);
     setSearchError("");
+    setProduckError("");
     setSearchSummary(null);
+    setProduckNotice(null);
     try {
       const response = await fetch(apiUrl("/api/search"), {
         method: "POST",
@@ -129,37 +134,8 @@ function App() {
         throw new Error(detail || "Web search failed.");
       }
 
-      const passagesByUrl = new Map();
-      for (const passage of body.passages || []) {
-        const identity = canonicalUrlIdentity(passage.source_url);
-        const group = passagesByUrl.get(identity) || [];
-        group.push(passage);
-        passagesByUrl.set(identity, group);
-      }
-      const uniqueResults = new Map();
-      for (const source of body.search_results || []) {
-        const identity = canonicalUrlIdentity(source.url);
-        if (!uniqueResults.has(identity)) uniqueResults.set(identity, source);
-      }
-      const cards = [...uniqueResults.values()].flatMap((source) => {
-        const sourcePassages = passagesByUrl.get(canonicalUrlIdentity(source.url)) || [];
-        const makeCard = (passage) => ({
-          id: crypto.randomUUID(),
-          title: source.title || "",
-          url: source.url,
-          snippet: source.snippet || "",
-          published_at: source.published_at || "",
-          published_at_original: source.published_at_original ?? source.published_at ?? "",
-          fetch_status: source.fetch_status || "not_attempted",
-          extraction_status: passage?.extraction_status || source.extraction_status || "not_attempted",
-          provenance: "provider",
-          passage: passage?.text || "",
-          locator: passage?.locator || "",
-          passage_id: passage?.id || "",
-          segment_index: passage?.segment_index ?? null,
-        });
-        return sourcePassages.length ? sourcePassages.map(makeCard) : [makeCard(null)];
-      });
+      const cards = providerResponseToCards(body, "Tavily");
+      const uniqueResultCount = new Set((body.search_results || []).map((source) => canonicalUrlIdentity(source.url))).size;
 
       setSources((current) => replaceProviderSearchSources(current, cards));
       setSourceDocuments((current) => [
@@ -168,7 +144,7 @@ function App() {
       ]);
       setSearchSummary({
         query: body.query || searchQuery,
-        resultCount: uniqueResults.size,
+        resultCount: uniqueResultCount,
         passageCount: (body.passages || []).length,
         warnings: body.warnings || [],
       });
@@ -176,6 +152,52 @@ function App() {
       setSearchError(err.message || "Could not reach the ProofSeek backend.");
     } finally {
       setSearching(false);
+    }
+  }
+
+  async function searchWithProduck() {
+    const searchQuery = query.trim();
+    if (!searchQuery) {
+      setProduckError("Enter a query to search with Produck.");
+      return;
+    }
+    setProduckSearching(true);
+    setProduckError("");
+    setSearchError("");
+    setProduckNotice(null);
+    setSearchSummary(null);
+    try {
+      const response = await fetch(apiUrl("/api/produck/research"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: searchQuery }),
+      });
+      const body = await response.json();
+      if (!response.ok) {
+        const detail = typeof body.detail === "string" ? body.detail : body.detail?.[0]?.msg;
+        throw new Error(detail || "Produck research failed.");
+      }
+
+      if (body.status === "connection_required") {
+        setProduckNotice({ ...body, routeCount: body.discovered_routes?.length || 0 });
+        return;
+      }
+      if (body.status === "no_usable_route") {
+        setProduckNotice({ ...body, routeCount: body.discovered_routes?.length || 0 });
+        return;
+      }
+
+      const cards = providerResponseToCards(body, body.provider || "Produck");
+      setSources((current) => replaceProviderSearchSources(current, cards));
+      setSourceDocuments((current) => [
+        ...current.filter((document) => document.provenance !== "provider"),
+        ...(body.documents || []),
+      ]);
+      setProduckNotice({ ...body, routeCount: body.discovered_routes?.length || 0 });
+    } catch (err) {
+      setProduckError(err.message || "Could not reach Produck through the ProofSeek backend.");
+    } finally {
+      setProduckSearching(false);
     }
   }
 
@@ -265,6 +287,7 @@ function App() {
             fetch_status: source.fetch_status,
             extraction_status: source.extraction_status,
             provenance: source.provenance || "manual",
+            provider_name: source.provider_name || null,
           });
         }
       }
@@ -346,9 +369,21 @@ function App() {
           <form onSubmit={submit}>
             <div className="web-search-field query-field">
               <label className="field" htmlFor="web-search-query"><span>Search the web</span><div className="input-with-icon"><Icon name="search" /><input id="web-search-query" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); searchWeb(); } }} placeholder="What are you researching?" /></div></label>
-              <button className="button button-secondary" type="button" onClick={searchWeb} disabled={searching || !query.trim()}><Icon name="search" />{searching ? "Searching…" : "Search"}</button>
+              <div className="search-actions">
+                <button className="button button-secondary" type="button" onClick={searchWeb} disabled={searching || produckSearching || !query.trim()}><Icon name="search" />{searching ? "Searching…" : "Search with Tavily"}</button>
+                <button className="button button-primary" type="button" onClick={searchWithProduck} disabled={searching || produckSearching || !query.trim()}>{produckSearching ? "Finding routes…" : "Research with Produck"}<Icon name="arrow" /></button>
+              </div>
             </div>
             {searchError && <div className="error-banner search-error" role="alert"><Icon name="info" />{searchError}</div>}
+            {produckError && <div className="error-banner search-error" role="alert"><Icon name="info" />{produckError}</div>}
+            {produckNotice && <div className="search-summary produck-summary" role="status">
+              <strong>{produckNotice.status === "connection_required" ? "Produck provider connection required" : produckNotice.status === "success" ? "Produck research complete" : produckNotice.status === "no_results" ? "Produck search returned no sources" : "Produck route discovery"}</strong>
+              {produckNotice.provider && produckNotice.route && (produckNotice.status === "connection_required" ? <span>Found {produckNotice.provider} · {produckNotice.route.method} {produckNotice.route.path} ({produckNotice.route.auth_status}). No provider request was made.</span> : <span>Ran {produckNotice.provider} · {produckNotice.route.method} {produckNotice.route.path} ({produckNotice.route.auth_status}). Returned {(produckNotice.search_results || []).length} source{(produckNotice.search_results || []).length === 1 ? "" : "s"} and {(produckNotice.passages || []).length} passage{(produckNotice.passages || []).length === 1 ? "" : "s"}.</span>)}
+              {!produckNotice.provider && <span>Discovered {produckNotice.routeCount} routes. No provider call was made.</span>}
+              {produckNotice.connect_url && <a href={produckNotice.connect_url} target="_blank" rel="noreferrer">Connect this provider in Produck</a>}
+              {(produckNotice.warnings || []).map((warning, index) => <span className="search-warning" key={`${index}-${warning}`}>{warning}</span>)}
+              {produckNotice.discovered_routes?.length > 0 && <details className="produck-routes"><summary>Discovered routes ({produckNotice.discovered_routes.length})</summary>{produckNotice.discovered_routes.slice(0, 12).map((route) => <span key={`${route.provider_id}-${route.route_id}`}>{route.provider_name} · {route.method} {route.path} · {route.auth_status}{route.required_params?.length ? ` · required: ${route.required_params.map((param) => param.name || param).join(", ")}` : " · no required parameters"}{route.connect_url ? <> · <a href={route.connect_url} target="_blank" rel="noreferrer">connect</a></> : null}</span>)}</details>}
+            </div>}
             {searchSummary && <div className="search-summary" role="status"><strong>Search complete</strong><span>“{searchSummary.query}” returned {searchSummary.resultCount} source{searchSummary.resultCount === 1 ? "" : "s"} and {searchSummary.passageCount} extracted passage{searchSummary.passageCount === 1 ? "" : "s"}. Review the cards below, then analyze your claim.</span>{searchSummary.warnings.map((warning, index) => <span className="search-warning" key={`${index}-${warning}`}>{warning}</span>)}</div>}
             <label className="field claim-field"><span>Claim to assess</span><textarea required minLength="3" rows="3" value={claim} onChange={(event) => setClaim(event.target.value)} placeholder="Enter one factual claim to compare with the supplied passages" /></label>
             <div className="sources-heading"><div><div className="eyebrow">02 / SOURCE MATERIAL</div><h2>Results and passages</h2><p>Add real source metadata and extracted text. Empty input stays empty.</p></div><button className="button button-secondary" type="button" onClick={() => setSources((items) => [...items, emptySource()])}><Icon name="plus" /> Add source</button></div>

@@ -71,6 +71,7 @@ class SearchResultInput(BaseModel):
     fetch_status: FetchStatus = "not_attempted"
     extraction_status: ExtractionStatus = "not_attempted"
     provenance: Provenance = "manual"
+    provider_name: str | None = Field(default=None, max_length=200)
 
     @model_validator(mode="before")
     @classmethod
@@ -135,3 +136,7 @@ class SearchRequest(BaseModel):
 
 class JsonImportRequest(BaseModel):
     raw_json: str = Field(min_length=1, max_length=2_000_000)
+
+
+class ProduckResearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=1000)

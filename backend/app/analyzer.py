@@ -257,6 +257,7 @@ def _source_rows(search_results: list[SearchResultInput], passages: list[Evidenc
             "fetch_status": result.fetch_status if result else "not_attempted",
             "extraction_status": extraction_status,
             "provenance": result.provenance if result else "manual",
+            "provider_name": result.provider_name if result else None,
             "freshness": freshness,
         })
     return rows

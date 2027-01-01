@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { replaceProviderSearchSources } from "../src/sourceState.js";
+import { providerResponseToCards, replaceProviderSearchSources } from "../src/sourceState.js";
 import { canonicalUrlIdentity } from "../src/urlIdentity.js";
 import { groupSourcesByCanonicalUrl } from "../src/sourceGroups.js";
 import { formatFreshness, formatOriginalDate } from "../src/sourceMetadata.js";
@@ -129,4 +129,39 @@ test("analysis selection caps 365 passages and distributes selections across dup
   assert.equal(selection.selectedCount, 200);
   assert.equal(perSource.size, 10);
   assert.ok([...perSource.values()].every((count) => count === 20));
+});
+
+
+test("Produck search responses become provider source cards with original URLs and passage metadata", () => {
+  const originalUrl = "https://example.org/research?ref=produck#section";
+  const cards = providerResponseToCards({
+    search_results: [{
+      id: "provider-item-1",
+      title: "Research source",
+      url: originalUrl,
+      published_at: "2025-03-04",
+      published_at_original: "Mar 4, 2025",
+      fetch_status: "success",
+      extraction_status: "partial",
+      provenance: "provider",
+      provider_name: "Tavily",
+    }],
+    passages: [{
+      id: "provider-item-1-passage-1",
+      source_url: originalUrl,
+      text: "Returned provider passage.",
+      locator: "Evidence section",
+      segment_index: 1,
+      extraction_status: "partial",
+      provenance: "provider",
+    }],
+  }, "Tavily");
+
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].url, originalUrl);
+  assert.equal(cards[0].provider_name, "Tavily");
+  assert.equal(cards[0].passage_id, "provider-item-1-passage-1");
+  assert.equal(cards[0].locator, "Evidence section");
+  assert.equal(cards[0].published_at_original, "Mar 4, 2025");
+  assert.equal(cards[0].extraction_status, "partial");
 });

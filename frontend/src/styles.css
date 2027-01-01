@@ -90,6 +90,10 @@ a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visib
 .field select { color-scheme: dark; }
 .query-field { margin-bottom: 16px; }
 .web-search-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: flex-end; gap: 10px; margin-bottom: 17px; }
+.search-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.produck-routes { display: grid; gap: 6px; margin-top: 8px; color: #aab8d0; font-size: 10px; }
+.produck-routes > span { display: block; padding-left: 10px; }
+.produck-summary > a { color: #b9d0ff; font-weight: 650; }
 .search-error { margin: -5px 0 16px; }
 .search-summary { display: grid; gap: 4px; margin: -5px 0 18px; border: 1px solid rgba(98, 184, 140, .28); background: rgba(34, 96, 69, .16); border-radius: 9px; padding: 11px 13px; color: #b3e5c8; font-size: 11px; line-height: 1.5; }
 .search-summary strong { font-size: 12px; }

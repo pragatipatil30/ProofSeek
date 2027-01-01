@@ -168,6 +168,35 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(payload["warnings"], ["Could not extract page content from https://example.org/retained."])
         self.assertNotIn("private provider diagnostic", response.text)
 
+    def test_produck_endpoint_returns_503_when_backend_key_is_missing(self):
+        from app.main import app
+
+        original = app.state.produck_provider
+        app.state.produck_provider = None
+        try:
+            response = self.client.post("/api/produck/research", json={"query": "web research"})
+        finally:
+            app.state.produck_provider = original
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("PRODUCK_API_KEY", response.json()["detail"])
+
+    def test_produck_endpoint_returns_dynamic_provider_result(self):
+        from app.main import app
+
+        class FakeProduckProvider:
+            async def research(self, query):
+                return {"status": "success", "query": query, "provider": "Discovered provider", "search_results": [], "passages": [], "documents": [], "warnings": [], "independently_verified": False}
+
+        original = app.state.produck_provider
+        app.state.produck_provider = FakeProduckProvider()
+        try:
+            response = self.client.post("/api/produck/research", json={"query": "web research"})
+        finally:
+            app.state.produck_provider = original
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["provider"], "Discovered provider")
+        self.assertFalse(response.json()["independently_verified"])
+
     def test_analyze_endpoint_keeps_claim_unverified(self):
         response = self.client.post("/api/analyze", json={
             "claim": "Applications should validate tool arguments.",

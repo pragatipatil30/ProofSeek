@@ -6,15 +6,17 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.analyzer import analyze
 from app.importer import ImportValidationError, normalize_search_json
-from app.models import AnalyzeRequest, ExtractedDocumentInput, JsonImportRequest, SearchRequest
+from app.models import AnalyzeRequest, ExtractedDocumentInput, JsonImportRequest, ProduckResearchRequest, SearchRequest
 from app.providers.base import ProviderNotConfiguredError, UnconfiguredProvider
 from app.providers.tavily import ProviderRequestError, TavilyProvider
+from app.providers.produck import ProduckError, ProduckProvider
 from app.url_identity import canonical_url_identity
 
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     application.state.provider_adapter = TavilyProvider.from_env() or UnconfiguredProvider()
+    application.state.produck_provider = ProduckProvider.from_env()
     yield
 
 app = FastAPI(
@@ -24,6 +26,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.state.provider_adapter = UnconfiguredProvider()
+app.state.produck_provider = None
 
 
 def _allowed_origins() -> list[str]:
@@ -102,6 +105,17 @@ async def search_web(payload: SearchRequest) -> dict:
         "warnings": warnings,
         "independently_verified": False,
     }
+
+
+@app.post("/api/produck/research")
+async def produck_research(payload: ProduckResearchRequest) -> dict:
+    provider = app.state.produck_provider
+    if provider is None:
+        raise HTTPException(status_code=503, detail="Produck is not configured. Set PRODUCK_API_KEY in the backend environment.")
+    try:
+        return await provider.research(payload.query.strip())
+    except ProduckError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.post("/api/analyze")
