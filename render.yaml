@@ -2,6 +2,7 @@ services:
   - type: web
     name: proofseek-api
     runtime: python
+    plan: free
     rootDir: backend
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
@@ -9,11 +10,6 @@ services:
     envVars:
       - key: TAVILY_API_KEY
         sync: false
-      - key: FRONTEND_ORIGINS
-        fromService:
-          type: web
-          name: proofseek-ui
-          envVarKey: RENDER_EXTERNAL_URL
 
   - type: web
     name: proofseek-ui
