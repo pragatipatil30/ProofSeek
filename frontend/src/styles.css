@@ -126,6 +126,7 @@ button { cursor: pointer; }
 .results-title { align-items: center; margin-bottom: 14px; }
 .not-verified { color: #86632e; border-color: #ebdfc4; background: #fbf7ef; letter-spacing: .04em; }
 .assessment-notice { font-size: 12px; line-height: 1.55; color: #66736c; margin: 0 0 16px; }
+.analysis-selection-summary { font-size: 12px; line-height: 1.55; color: #59685f; background: #edf4ef; border-left: 2px solid #7bac8c; padding: 10px 12px; margin: 0 0 14px; }
 .assessment-card { padding: 24px 26px; }
 .assessment-top { display: flex; justify-content: space-between; gap: 20px; align-items: flex-start; }
 .assessment-top h3 { font-size: 19px; line-height: 1.45; letter-spacing: -.02em; margin: 7px 0 0; max-width: 700px; }

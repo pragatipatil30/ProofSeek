@@ -6,6 +6,7 @@ import { canonicalUrlIdentity } from "../src/urlIdentity.js";
 import { groupSourcesByCanonicalUrl } from "../src/sourceGroups.js";
 import { formatFreshness, formatOriginalDate } from "../src/sourceMetadata.js";
 import { buildApiUrl } from "../src/api.js";
+import { selectPassagesForAnalysis } from "../src/passageSelection.js";
 
 test("a fresh provider search replaces only prior provider cards", () => {
   const manual = { id: "manual", provenance: "manual" };
@@ -67,4 +68,65 @@ test("original publication metadata distinguishes missing, blank, and supplied v
 test("API URLs use the configured production backend and stay relative for the Vite proxy", () => {
   assert.equal(buildApiUrl("/api/search"), "/api/search");
   assert.equal(buildApiUrl("api/analyze", "https://proofseek-api.onrender.com/"), "https://proofseek-api.onrender.com/api/analyze");
+});
+
+test("analysis selection leaves exactly 200 passages intact", () => {
+  const passages = Array.from({ length: 200 }, (_, index) => ({
+    id: `passage-${index}`,
+    source_url: `https://example.org/source-${index % 10}`,
+    text: index === 199 ? "The claim's distinctive evidence." : `Evidence passage ${index}`,
+    locator: `Section ${index}`,
+  }));
+  const selection = selectPassagesForAnalysis(passages, "distinctive evidence");
+
+  assert.equal(selection.availableCount, 200);
+  assert.equal(selection.selectedCount, 200);
+  assert.deepEqual(selection.passages, passages);
+});
+
+test("analysis selection caps 201 passages and retains a distinct canonical source", () => {
+  const repeated = Array.from({ length: 200 }, (_, index) => ({
+    id: `repeat-${index}`,
+    source_url: `https://example.org/shared?utm_source=${index}#section-${index}`,
+    text: `General passage ${index}`,
+    locator: `Shared section ${index}`,
+  }));
+  const distinct = {
+    id: "distinct-source",
+    source_url: "https://other.example.org/unique",
+    text: "Distinctive claim evidence.",
+    locator: "Unique section",
+  };
+  const selection = selectPassagesForAnalysis([...repeated, distinct], "distinctive claim evidence");
+
+  assert.equal(selection.availableCount, 201);
+  assert.equal(selection.selectedCount, 200);
+  assert.ok(selection.passages.some((passage) => passage.id === "distinct-source"));
+  assert.equal(selection.passages.filter((passage) => passage.source_url.includes("shared")).length, 199);
+  assert.equal(selection.passages.find((passage) => passage.id === "distinct-source").locator, "Unique section");
+});
+
+test("analysis selection caps 365 passages and distributes selections across duplicate URL groups", () => {
+  const passages = Array.from({ length: 365 }, (_, index) => {
+    const source = index % 10;
+    return {
+      id: `passage-${index}`,
+      source_url: `https://example.org/source-${source}?utm_source=${index}#section-${index}`,
+      text: index % 17 === 0 ? "Claim-specific relevant evidence." : `General evidence passage ${index}`,
+      locator: `Section ${index}`,
+    };
+  });
+  const selection = selectPassagesForAnalysis(passages, "claim-specific relevant evidence");
+  const perSource = new Map();
+  const originalById = new Map(passages.map((passage) => [passage.id, passage]));
+
+  for (const passage of selection.passages) {
+    const canonicalSource = passage.source_url.split("?")[0];
+    perSource.set(canonicalSource, (perSource.get(canonicalSource) || 0) + 1);
+    assert.deepEqual(passage, originalById.get(passage.id));
+  }
+  assert.equal(selection.availableCount, 365);
+  assert.equal(selection.selectedCount, 200);
+  assert.equal(perSource.size, 10);
+  assert.ok([...perSource.values()].every((count) => count === 20));
 });

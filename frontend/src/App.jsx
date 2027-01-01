@@ -4,6 +4,7 @@ import { replaceProviderSearchSources } from "./sourceState";
 import { groupSourcesByCanonicalUrl } from "./sourceGroups";
 import { formatFreshness, formatOriginalDate } from "./sourceMetadata.js";
 import { apiUrl } from "./api.js";
+import { selectPassagesForAnalysis } from "./passageSelection.js";
 
 const emptySource = () => ({
   id: crypto.randomUUID(),
@@ -89,6 +90,7 @@ function App() {
   const [importError, setImportError] = useState("");
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState(null);
+  const [analysisSelection, setAnalysisSelection] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -246,6 +248,7 @@ function App() {
     setLoading(true);
     setError("");
     setResult(null);
+    setAnalysisSelection(null);
     try {
       const usable = sources.filter((source) => source.url.trim());
       const uniqueResults = new Map();
@@ -265,18 +268,20 @@ function App() {
           });
         }
       }
+      const availablePassages = usable.filter((source) => source.passage.trim()).map((source, index) => ({
+        id: source.passage_id || `passage-${index + 1}`, segment_index: source.segment_index ?? null,
+        source_url: source.url, text: source.passage.trim(),
+        locator: source.locator.trim() || null, extraction_status: source.extraction_status,
+        provenance: source.provenance || "manual",
+      }));
+      const selection = selectPassagesForAnalysis(availablePassages, claim.trim());
       const payload = {
         query: query.trim() || null,
         claim: claim.trim(),
         search_results: [...uniqueResults.values()],
         documents: sourceDocuments.filter((document) => usable.some((source) =>
           canonicalUrlIdentity(source.url) === canonicalUrlIdentity(document.source_url))),
-        passages: usable.filter((source) => source.passage.trim()).map((source, index) => ({
-          id: source.passage_id || `passage-${index + 1}`, segment_index: source.segment_index ?? null,
-          source_url: source.url, text: source.passage.trim(),
-          locator: source.locator.trim() || null, extraction_status: source.extraction_status,
-          provenance: source.provenance || "manual",
-        })),
+        passages: selection.passages,
       };
       const response = await fetch(apiUrl("/api/analyze"), {
         method: "POST",
@@ -285,6 +290,7 @@ function App() {
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.detail?.[0]?.msg || "Analysis request failed.");
+      setAnalysisSelection(selection);
       setResult(body);
     } catch (err) {
       setError(err.message || "Could not reach the ProofSeek backend.");
@@ -356,6 +362,7 @@ function App() {
           <div className="results-title"><div><div className="eyebrow">03 / EVIDENCE REVIEW</div><h2>What the supplied text shows</h2></div><span className="not-verified">Not a verification</span></div>
           {result.assessment_notice && <p className="assessment-notice">{result.assessment_notice}</p>}
           {result.external_data_notice && <p className="external-result-notice">Includes externally supplied JSON. It has not been independently verified.</p>}
+          {analysisSelection && <p className="analysis-selection-summary" role="status">Analysis used {analysisSelection.selectedCount} of {analysisSelection.availableCount} available passages.{analysisSelection.selectedCount < analysisSelection.availableCount ? ` ${analysisSelection.availableCount - analysisSelection.selectedCount} were not included; selection prioritized lexical overlap and spread passages across canonical source URLs.` : " All available passages were included."}</p>}
           {assessment && <article className={`assessment-card status-${assessment.status.replaceAll(" ", "-")}`}><div className="assessment-top"><div><span className="eyebrow">CLAIM SUPPORT TRIAGE</span><h3>{assessment.claim}</h3></div><span className="status-pill">{statusLabel[assessment.status] || assessment.status}</span></div><p className="assessment-rationale">{assessment.rationale}</p>{assessment.numeric_consistency?.status === "conflicting" && <div className="numeric-warning" role="alert"><strong>Conflicting evidence detected</strong>{assessment.numeric_consistency.conflicts.map((conflict, index) => <p key={`${conflict.passage_id}-${index}`}>Claim value: <b>{conflict.claim_value}</b>; evidence value: <b>{conflict.evidence_value}</b>. <a href={`#evidence-${encodeURIComponent(conflict.passage_id)}`}>View relevant passage{conflict.locator ? ` (${conflict.locator})` : ""}</a></p>)}</div>}{assessment.numeric_consistency?.status === "not_established" && <p className="numeric-note" role="status">{assessment.numeric_consistency.message}</p>}{assessment.numeric_consistency?.status === "consistent" && <p className="numeric-note" role="status">{assessment.numeric_consistency.message}</p>}<div className="score-track"><span style={{ width: `${Math.round((assessment.match_ratio || 0) * 100)}%` }} /></div><div className="score-caption"><span>Lexical term coverage</span><strong>{Math.round((assessment.match_ratio || 0) * 100)}%</strong></div>{assessment.evidence?.length > 0 ? <div className="matched-evidence"><h4>Passages with matching terms</h4>{assessment.evidence.map((item) => <blockquote id={`evidence-${encodeURIComponent(item.passage_id)}`} key={item.passage_id}><p>“{item.excerpt}”</p><SourceLink source={{ url: item.source_url, title: sources.find((source) => source.url === item.source_url)?.title }} /><small>{item.locator || "Location not supplied"} · {Math.round(item.match_ratio * 100)}% lexical match</small></blockquote>)}</div> : <div className="no-evidence"><Icon name="info" /> No matching passage was returned for this assessment.</div>}</article>}
           <div className="warning-grid"><article className="warning-card"><div className="warning-heading"><span className="warning-icon"><Icon name="info" /></span><div><span className="eyebrow">CONTENT SAFETY</span><h3>Prompt-injection signals</h3></div></div>{result.prompt_injection_warnings?.length ? result.prompt_injection_warnings.map((warning) => <div className="warning-item" key={warning.passage_id}><strong>{warning.indicators.join(" · ")}</strong><p>{warning.message}</p><SourceLink source={{ url: warning.source_url, title: sources.find((source) => source.url === warning.source_url)?.title }} /></div>) : <p className="quiet-state">No configured heuristic matched the supplied passages. This is not a security guarantee.</p>}</article>
             <article className="warning-card"><div className="warning-heading"><span className="fresh-icon"><Icon name="search" /></span><div><span className="eyebrow">SOURCE CONTEXT</span><h3>Freshness & extraction</h3></div></div>{result.sources?.length ? result.sources.map((source) => <div className="source-status-row" key={source.url}>
