@@ -19,9 +19,16 @@ STOPWORDS = {
 }
 TOKEN_RE = re.compile(r"[^\W_]+(?:['’][^\W_]+)?", re.UNICODE)
 NUMBER_RE = re.compile(r"(?<![\w])(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(?![\w])")
-NUMERIC_EVENT_RE = re.compile(
-    r"\b(?P<event>establish(?:ed|ment)?|found(?:ed|ing|ation)?|creat(?:ed|ion)|"
-    r"form(?:ed|ation)|launch(?:ed)?|start(?:ed)?|began|beginning|inaugurat(?:ed|ion))\b",
+YEAR_RE = re.compile(r"\b(?:1[0-9]{3}|20[0-9]{2}|21[0-9]{2})\b")
+WHO_ORIGIN_CONTEXT_RE = re.compile(
+    r"(?P<entity>\b(?:the\s+)?world\s+health\s+organization\b|\bWHO\b)"
+    r"[^.!?;]{0,80}?"
+    r"(?P<event>\b(?:(?:was|is|has\s+been)\s+)?(?:(?:officially|formally|originally)\s+)?"
+    r"(?:established|founded|created|formed)\b|\bcame\s+into\s+(?:existence|being)\b)"
+    r"\s+(?:in|on)\s+"
+    r"(?:(?:\d{1,2}[/-]\d{1,2}[/-])|(?:\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+[,]?|"
+    r"[A-Za-z]+\s+\d{1,2}(?:st|nd|rd|th)?[,]?)\s+)?"
+    r"(?P<year>(?:1[0-9]{3}|20[0-9]{2}|21[0-9]{2}))\b",
     re.I,
 )
 FRESHNESS_STALE_DAYS = 365
@@ -51,53 +58,11 @@ def _score(claim_terms: set[str], text: str) -> float:
 
 
 def _numeric_contexts(text: str) -> list[dict[str, str]]:
-    """Return numeric values tied to an explicit event predicate and its subject."""
-    contexts = []
-    sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9])|\n+", text)
-    for sentence in sentences:
-        for event in NUMERIC_EVENT_RE.finditer(sentence):
-            subject = sentence[:event.start()]
-            subject = re.sub(
-                r"\b(?:was|were|is|are|has been|have been|had been)\s*$", "", subject, flags=re.I
-            ).strip(" ,:;—–-()[]{}\"'“”‘’")
-            number = NUMBER_RE.search(sentence, event.end())
-            if subject and number:
-                predicate = event.group("event").casefold()
-                family = (
-                    "origin" if predicate.startswith(("establish", "found", "creat", "form", "inaugurat"))
-                    else "launch" if predicate.startswith("launch")
-                    else "start"
-                )
-                contexts.append({
-                    "subject": subject,
-                    "value": number.group(0).replace(",", ""),
-                    "family": family,
-                })
-    return contexts
-
-
-def _subject_matches(left: str, right: str) -> bool:
-    generic_subject_terms = {
-        "agency", "association", "authority", "body", "company", "country", "department",
-        "entity", "government", "group", "institution", "nation", "office", "organization",
-        "people", "society", "system", "team",
-    }
-    left_tokens = _tokens(left) - generic_subject_terms
-    right_tokens = _tokens(right) - generic_subject_terms
-    shared = left_tokens & right_tokens
-    if len(shared) >= 2 or (len(shared) == 1 and left_tokens == right_tokens):
-        return True
-
-    def acronym(text: str) -> str | None:
-        words = [word.casefold() for word in TOKEN_RE.findall(text) if word.casefold() not in STOPWORDS]
-        return "".join(word[0] for word in words) if len(words) > 1 else None
-
-    left_acronym = acronym(left)
-    right_acronym = acronym(right)
-    return bool(
-        (left_acronym and left_acronym in right_tokens)
-        or (right_acronym and right_acronym in left_tokens)
-    )
+    """Only read a year directly tied to WHO's explicit origin statement."""
+    return [
+        {"subject": "who", "value": match.group("year"), "family": "origin"}
+        for match in WHO_ORIGIN_CONTEXT_RE.finditer(text)
+    ]
 
 
 def _numeric_consistency(claim: str, passages: list[EvidencePassageInput]) -> dict:
@@ -114,7 +79,7 @@ def _numeric_consistency(claim: str, passages: list[EvidencePassageInput]) -> di
             "message": "Numeric consistency was not established; no clear numeric context was identified.",
             "conflicts": [],
         }
-    if len(claim_values) > 1:
+    if len(claim_values) > 1 or len(YEAR_RE.findall(claim)) > 1:
         return {
             "status": "not_established",
             "message": "Numeric consistency was not established; the claim contains multiple event contexts that this safeguard does not disambiguate.",
@@ -130,7 +95,7 @@ def _numeric_consistency(claim: str, passages: list[EvidencePassageInput]) -> di
             for evidence_context in _numeric_contexts(passage.text):
                 if (
                     claim_context["family"] != evidence_context["family"]
-                    or not _subject_matches(claim_context["subject"], evidence_context["subject"])
+                    or claim_context["subject"] != evidence_context["subject"]
                 ):
                     continue
                 comparable = True

@@ -56,6 +56,58 @@ class AnalyzeTests(unittest.TestCase):
         self.assertEqual(assessment["numeric_consistency"]["status"], "conflicting")
         self.assertEqual(assessment["numeric_consistency"]["conflicts"][0]["evidence_value"], "1948")
 
+    def test_day_number_is_not_read_as_the_establishment_year(self):
+        assessment = analyze(AnalyzeRequest(
+            claim="The World Health Organization was established in 1950.",
+            passages=[EvidencePassageInput(
+                id="who-date", source_url=SOURCE, locator="History",
+                text="WHO was founded on 7 April 1948.",
+            )],
+        ))["claim_assessments"][0]
+        self.assertEqual(assessment["status"], "conflicting evidence")
+        self.assertEqual([item["evidence_value"] for item in assessment["numeric_consistency"]["conflicts"]], ["1948"])
+
+    def test_numeric_month_and_day_are_not_read_as_years(self):
+        assessment = analyze(AnalyzeRequest(
+            claim="The World Health Organization was established in 1950.",
+            passages=[EvidencePassageInput(
+                source_url=SOURCE,
+                text="WHO was established on 7/6/1948.",
+            )],
+        ))["claim_assessments"][0]
+        self.assertEqual([item["evidence_value"] for item in assessment["numeric_consistency"]["conflicts"]], ["1948"])
+
+    def test_unrelated_1945_event_is_not_read_as_who_origin_year(self):
+        assessment = analyze(AnalyzeRequest(
+            claim="The World Health Organization was established in 1950.",
+            passages=[EvidencePassageInput(
+                source_url=SOURCE,
+                text="The United Nations was founded in 1945, while WHO was established in 1948.",
+            )],
+        ))["claim_assessments"][0]
+        self.assertEqual([item["evidence_value"] for item in assessment["numeric_consistency"]["conflicts"]], ["1948"])
+
+    def test_unrelated_1954_event_is_not_read_as_who_origin_year(self):
+        assessment = analyze(AnalyzeRequest(
+            claim="The World Health Organization was established in 1950.",
+            passages=[EvidencePassageInput(
+                source_url=SOURCE,
+                text="WHO was established in 1948. A separate treaty was signed in 1954.",
+            )],
+        ))["claim_assessments"][0]
+        self.assertEqual([item["evidence_value"] for item in assessment["numeric_consistency"]["conflicts"]], ["1948"])
+
+    def test_coming_into_existence_phrase_is_a_supported_origin_context(self):
+        assessment = analyze(AnalyzeRequest(
+            claim="The World Health Organization was established in 1950.",
+            passages=[EvidencePassageInput(
+                source_url=SOURCE,
+                text="The World Health Organization came into existence in 1948.",
+            )],
+        ))["claim_assessments"][0]
+        self.assertEqual(assessment["numeric_consistency"]["status"], "conflicting")
+        self.assertEqual(assessment["numeric_consistency"]["conflicts"][0]["evidence_value"], "1948")
+
     def test_unrelated_year_in_passage_is_not_treated_as_conflict(self):
         assessment = analyze(AnalyzeRequest(
             claim="The World Health Organization was established in 1948.",
