@@ -308,8 +308,8 @@ function App() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <a className="brand" href="#top" aria-label="ProofSeek home"><span className="brand-mark"><Icon name="search" /></span><span>Proof<span>Seek</span></span></a>
-        <div className="topbar-right"><span className="theme-pill">PRODUCK QUACKATHON</span><span className="theme-text">Build a search engine for agents</span></div>
+        <a className="brand" href="#top" aria-label="ProofSeek home"><span className="brand-mark"><Icon name="search" /></span><span className="brand-wordmark">Proof<span>Seek</span><small>Evidence research</small></span></a>
+        <div className="topbar-right"><span className="theme-pill"><span className="status-dot" />RESEARCH WORKSPACE</span><span className="theme-text">Evidence in view. Confidence with context.</span></div>
       </header>
       <main id="top" className="page-wrap">
         <section className="hero">
@@ -317,7 +317,7 @@ function App() {
           <div className="hero-note"><div className="note-kicker">BUILT FOR AGENTS</div><p>Every source keeps its URL, extraction status, and passage context close to the claim.</p><div className="note-rule" /><span>01&nbsp; Find&nbsp;&nbsp; 02&nbsp; Extract&nbsp;&nbsp; 03&nbsp; Assess</span></div>
         </section>
 
-        <section className="workspace-card">
+        <section className="workspace-card" id="workspace">
           <div className="section-heading"><div><div className="eyebrow">01 / ANALYSIS INPUT</div><h2>What should the evidence answer?</h2></div><span className="input-badge">Tavily web search</span></div>
           <div className="provider-note"><Icon name="info" /><p>Search the web through the ProofSeek backend, then review the returned sources and passages before analysis. Provider credentials stay on the server.</p></div>
           <section className="json-import-panel" aria-labelledby="json-import-title">
