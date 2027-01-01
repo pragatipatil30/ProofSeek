@@ -3,6 +3,7 @@ import { canonicalUrlIdentity } from "./urlIdentity";
 import { replaceProviderSearchSources } from "./sourceState";
 import { groupSourcesByCanonicalUrl } from "./sourceGroups";
 import { formatFreshness, formatOriginalDate } from "./sourceMetadata.js";
+import { apiUrl } from "./api.js";
 
 const emptySource = () => ({
   id: crypto.randomUUID(),
@@ -114,7 +115,7 @@ function App() {
     setSearchError("");
     setSearchSummary(null);
     try {
-      const response = await fetch("/api/search", {
+      const response = await fetch(apiUrl("/api/search"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query: searchQuery }),
@@ -194,7 +195,7 @@ function App() {
 
     setImporting(true);
     try {
-      const response = await fetch("/api/import", {
+      const response = await fetch(apiUrl("/api/import"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ raw_json: rawJson }),
@@ -276,7 +277,7 @@ function App() {
           provenance: source.provenance || "manual",
         })),
       };
-      const response = await fetch("/api/analyze", {
+      const response = await fetch(apiUrl("/api/analyze"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),

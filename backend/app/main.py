@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import os
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,9 +24,21 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.state.provider_adapter = UnconfiguredProvider()
+
+
+def _allowed_origins() -> list[str]:
+    configured = os.getenv("FRONTEND_ORIGINS", "")
+    extra_origins = [origin.strip().rstrip("/") for origin in configured.split(",") if origin.strip()]
+    local_origins = [] if extra_origins else [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
+    return list(dict.fromkeys([*local_origins, *extra_origins]))
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=_allowed_origins(),
     allow_credentials=False,
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],

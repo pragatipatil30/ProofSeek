@@ -22,6 +22,25 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.json()["status"], "ok")
         self.assertEqual(response.json()["provider"], "not_configured")
 
+    def test_cors_uses_only_configured_render_origin_when_deployed(self):
+        from app.main import _allowed_origins
+        from unittest.mock import patch
+
+        with patch.dict("os.environ", {"FRONTEND_ORIGINS": "https://proofseek-ui.onrender.com/"}):
+            self.assertEqual(_allowed_origins(), [
+                "https://proofseek-ui.onrender.com",
+            ])
+
+    def test_cors_defaults_to_local_frontend_origins_when_not_configured(self):
+        from app.main import _allowed_origins
+        from unittest.mock import patch
+
+        with patch.dict("os.environ", {"FRONTEND_ORIGINS": ""}):
+            self.assertEqual(_allowed_origins(), [
+                "http://localhost:5173",
+                "http://127.0.0.1:5173",
+            ])
+
     def test_search_endpoint_returns_503_without_api_key(self):
         from app.main import app
         from app.providers.base import UnconfiguredProvider

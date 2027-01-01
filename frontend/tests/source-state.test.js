@@ -5,6 +5,7 @@ import { replaceProviderSearchSources } from "../src/sourceState.js";
 import { canonicalUrlIdentity } from "../src/urlIdentity.js";
 import { groupSourcesByCanonicalUrl } from "../src/sourceGroups.js";
 import { formatFreshness, formatOriginalDate } from "../src/sourceMetadata.js";
+import { buildApiUrl } from "../src/api.js";
 
 test("a fresh provider search replaces only prior provider cards", () => {
   const manual = { id: "manual", provenance: "manual" };
@@ -61,4 +62,9 @@ test("original publication metadata distinguishes missing, blank, and supplied v
   assert.equal(formatOriginalDate(null), "Not supplied");
   assert.equal(formatOriginalDate("   "), "Blank value supplied");
   assert.equal(formatOriginalDate("sometime in spring"), "sometime in spring");
+});
+
+test("API URLs use the configured production backend and stay relative for the Vite proxy", () => {
+  assert.equal(buildApiUrl("/api/search"), "/api/search");
+  assert.equal(buildApiUrl("api/analyze", "https://proofseek-api.onrender.com/"), "https://proofseek-api.onrender.com/api/analyze");
 });
