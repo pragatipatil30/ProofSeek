@@ -133,7 +133,14 @@ button { cursor: pointer; }
 .status-partially-supported .status-pill { background: #f8f1df; color: #86651f; }
 .status-unsupported .status-pill { background: #f7e9e7; color: #994a42; }
 .status-insufficient-evidence .status-pill { background: #eef0f1; color: #617078; }
+.status-conflicting-evidence .status-pill { background: #f7e9e7; color: #994a42; }
 .assessment-rationale { font-size: 12px; line-height: 1.6; color: #6c7871; margin: 12px 0 17px; }
+.numeric-warning, .numeric-note { margin: 12px 0 16px; padding: 12px 14px; border-radius: 8px; font-size: 12px; line-height: 1.55; }
+.numeric-warning { border: 1px solid #e8c5bf; background: #fff5f3; color: #743d36; }
+.numeric-warning > strong { display: block; margin-bottom: 5px; }
+.numeric-warning p { margin: 5px 0 0; }
+.numeric-warning a { color: #8b4038; font-weight: 700; }
+.numeric-note { border: 1px solid #e6dfcf; background: #fbf8f1; color: #75633a; }
 .score-track { height: 5px; background: #edf0ed; border-radius: 99px; overflow: hidden; }
 .score-track span { height: 100%; display: block; background: #4e9870; border-radius: 99px; }
 .status-partially-supported .score-track span { background: #d6a342; }

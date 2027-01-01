@@ -9,6 +9,138 @@ SOURCE = "https://example.org/security"
 
 
 class AnalyzeTests(unittest.TestCase):
+    def test_numeric_conflict_overrides_supported_lexical_match_and_links_passage(self):
+        passage = EvidencePassageInput(
+            id="who-history",
+            source_url=SOURCE,
+            locator="History",
+            text="The World Health Organization was established in 1948.",
+            provenance="provider",
+        )
+        assessment = analyze(AnalyzeRequest(
+            claim="The World Health Organization was established in 1950.",
+            passages=[passage],
+        ))["claim_assessments"][0]
+        self.assertEqual(assessment["status"], "conflicting evidence")
+        self.assertGreaterEqual(assessment["match_ratio"], 0.65)
+        self.assertFalse(assessment["claim_verified"])
+        self.assertEqual(assessment["numeric_consistency"]["status"], "conflicting")
+        self.assertEqual(assessment["numeric_consistency"]["conflicts"], [{
+            "claim_value": "1950",
+            "evidence_value": "1948",
+            "passage_id": "who-history",
+            "source_url": SOURCE,
+            "locator": "History",
+        }])
+        self.assertEqual(assessment["evidence"][0]["passage_id"], "who-history")
+
+    def test_matching_establishment_year_keeps_lexical_assessment(self):
+        assessment = analyze(AnalyzeRequest(
+            claim="The World Health Organization was established in 1948.",
+            passages=[EvidencePassageInput(
+                id="who-history", source_url=SOURCE,
+                text="The World Health Organization was established in 1948.",
+            )],
+        ))["claim_assessments"][0]
+        self.assertEqual(assessment["status"], "supported")
+        self.assertEqual(assessment["numeric_consistency"]["status"], "consistent")
+        self.assertEqual(assessment["numeric_consistency"]["conflicts"], [])
+
+    def test_organization_name_matches_its_acronym_in_numeric_context(self):
+        assessment = analyze(AnalyzeRequest(
+            claim="The World Health Organization was established in 1950.",
+            passages=[EvidencePassageInput(
+                id="who-acronym", source_url=SOURCE, text="WHO was established in 1948.",
+            )],
+        ))["claim_assessments"][0]
+        self.assertEqual(assessment["numeric_consistency"]["status"], "conflicting")
+        self.assertEqual(assessment["numeric_consistency"]["conflicts"][0]["evidence_value"], "1948")
+
+    def test_unrelated_year_in_passage_is_not_treated_as_conflict(self):
+        assessment = analyze(AnalyzeRequest(
+            claim="The World Health Organization was established in 1948.",
+            passages=[EvidencePassageInput(
+                id="who-history", source_url=SOURCE,
+                text="The World Health Organization was established in 1948. It expanded its staff by 1950.",
+            )],
+        ))["claim_assessments"][0]
+        self.assertEqual(assessment["status"], "supported")
+        self.assertEqual(assessment["numeric_consistency"]["status"], "consistent")
+        self.assertEqual(assessment["numeric_consistency"]["conflicts"], [])
+
+    def test_unrelated_matching_year_does_not_hide_a_relevant_conflicting_year(self):
+        assessment = analyze(AnalyzeRequest(
+            claim="The World Health Organization was established in 1950.",
+            passages=[EvidencePassageInput(
+                id="who-history", source_url=SOURCE,
+                text="The World Health Organization was established in 1948. It expanded its staff by 1950.",
+            )],
+        ))["claim_assessments"][0]
+        self.assertEqual(assessment["status"], "conflicting evidence")
+        self.assertEqual(
+            [item["evidence_value"] for item in assessment["numeric_consistency"]["conflicts"]],
+            ["1948"],
+        )
+
+    def test_claim_without_numbers_marks_numeric_check_not_applicable(self):
+        assessment = analyze(AnalyzeRequest(
+            claim="The World Health Organization was established by an international agreement.",
+            passages=[EvidencePassageInput(
+                source_url=SOURCE,
+                text="The World Health Organization was established by an international agreement.",
+            )],
+        ))["claim_assessments"][0]
+        self.assertEqual(assessment["status"], "supported")
+        self.assertEqual(assessment["numeric_consistency"]["status"], "not_applicable")
+
+    def test_multiple_context_matched_conflicting_values_are_reported(self):
+        assessment = analyze(AnalyzeRequest(
+            claim="The World Health Organization was established in 1950.",
+            passages=[
+                EvidencePassageInput(id="p1948", source_url=SOURCE, locator="History", text="The World Health Organization was established in 1948."),
+                EvidencePassageInput(id="p1947", source_url=SOURCE, locator="Founding", text="The World Health Organization was founded in 1947."),
+            ],
+        ))["claim_assessments"][0]
+        self.assertEqual(assessment["status"], "conflicting evidence")
+        self.assertEqual(
+            [(item["claim_value"], item["evidence_value"], item["passage_id"]) for item in assessment["numeric_consistency"]["conflicts"]],
+            [("1950", "1948", "p1948"), ("1950", "1947", "p1947")],
+        )
+
+    def test_unmatched_numeric_context_discloses_check_was_not_established(self):
+        assessment = analyze(AnalyzeRequest(
+            claim="The World Health Organization was established in 1950.",
+            passages=[EvidencePassageInput(
+                source_url=SOURCE,
+                text="The World Health Organization discussed a note from 1948.",
+            )],
+        ))["claim_assessments"][0]
+        self.assertEqual(assessment["status"], "partially supported")
+        self.assertEqual(assessment["numeric_consistency"]["status"], "not_established")
+        self.assertIn("not established", assessment["numeric_consistency"]["message"])
+
+    def test_different_numeric_event_is_not_assumed_to_be_the_same_fact(self):
+        assessment = analyze(AnalyzeRequest(
+            claim="The World Health Organization was established in 1950.",
+            passages=[EvidencePassageInput(
+                source_url=SOURCE,
+                text="The World Health Organization launched a campaign in 1948.",
+            )],
+        ))["claim_assessments"][0]
+        self.assertEqual(assessment["numeric_consistency"]["status"], "not_established")
+        self.assertNotEqual(assessment["status"], "conflicting evidence")
+
+    def test_multiple_claim_event_contexts_are_disclosed_as_ambiguous(self):
+        assessment = analyze(AnalyzeRequest(
+            claim="The World Health Organization was founded in 1948 and established in 1950.",
+            passages=[EvidencePassageInput(
+                source_url=SOURCE,
+                text="The World Health Organization was founded in 1949.",
+            )],
+        ))["claim_assessments"][0]
+        self.assertEqual(assessment["numeric_consistency"]["status"], "not_established")
+        self.assertNotEqual(assessment["status"], "conflicting evidence")
+
     def test_high_lexical_overlap_is_supported_but_never_verified(self):
         payload = AnalyzeRequest(
             claim="Applications should validate tool arguments and enforce caller permissions.",

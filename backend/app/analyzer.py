@@ -18,6 +18,12 @@ STOPWORDS = {
     "what", "when", "where", "which", "while", "who", "why", "will", "with", "would", "you", "your",
 }
 TOKEN_RE = re.compile(r"[^\W_]+(?:['’][^\W_]+)?", re.UNICODE)
+NUMBER_RE = re.compile(r"(?<![\w])(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(?![\w])")
+NUMERIC_EVENT_RE = re.compile(
+    r"\b(?P<event>establish(?:ed|ment)?|found(?:ed|ing|ation)?|creat(?:ed|ion)|"
+    r"form(?:ed|ation)|launch(?:ed)?|start(?:ed)?|began|beginning|inaugurat(?:ed|ion))\b",
+    re.I,
+)
 FRESHNESS_STALE_DAYS = 365
 
 INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -44,6 +50,125 @@ def _score(claim_terms: set[str], text: str) -> float:
     return len(claim_terms & _tokens(text)) / len(claim_terms)
 
 
+def _numeric_contexts(text: str) -> list[dict[str, str]]:
+    """Return numeric values tied to an explicit event predicate and its subject."""
+    contexts = []
+    sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9])|\n+", text)
+    for sentence in sentences:
+        for event in NUMERIC_EVENT_RE.finditer(sentence):
+            subject = sentence[:event.start()]
+            subject = re.sub(
+                r"\b(?:was|were|is|are|has been|have been|had been)\s*$", "", subject, flags=re.I
+            ).strip(" ,:;—–-()[]{}\"'“”‘’")
+            number = NUMBER_RE.search(sentence, event.end())
+            if subject and number:
+                predicate = event.group("event").casefold()
+                family = (
+                    "origin" if predicate.startswith(("establish", "found", "creat", "form", "inaugurat"))
+                    else "launch" if predicate.startswith("launch")
+                    else "start"
+                )
+                contexts.append({
+                    "subject": subject,
+                    "value": number.group(0).replace(",", ""),
+                    "family": family,
+                })
+    return contexts
+
+
+def _subject_matches(left: str, right: str) -> bool:
+    generic_subject_terms = {
+        "agency", "association", "authority", "body", "company", "country", "department",
+        "entity", "government", "group", "institution", "nation", "office", "organization",
+        "people", "society", "system", "team",
+    }
+    left_tokens = _tokens(left) - generic_subject_terms
+    right_tokens = _tokens(right) - generic_subject_terms
+    shared = left_tokens & right_tokens
+    if len(shared) >= 2 or (len(shared) == 1 and left_tokens == right_tokens):
+        return True
+
+    def acronym(text: str) -> str | None:
+        words = [word.casefold() for word in TOKEN_RE.findall(text) if word.casefold() not in STOPWORDS]
+        return "".join(word[0] for word in words) if len(words) > 1 else None
+
+    left_acronym = acronym(left)
+    right_acronym = acronym(right)
+    return bool(
+        (left_acronym and left_acronym in right_tokens)
+        or (right_acronym and right_acronym in left_tokens)
+    )
+
+
+def _numeric_consistency(claim: str, passages: list[EvidencePassageInput]) -> dict:
+    claim_values = _numeric_contexts(claim)
+    if not NUMBER_RE.search(claim):
+        return {
+            "status": "not_applicable",
+            "message": "The claim contains no numeric value for this safeguard to compare.",
+            "conflicts": [],
+        }
+    if not claim_values:
+        return {
+            "status": "not_established",
+            "message": "Numeric consistency was not established; no clear numeric context was identified.",
+            "conflicts": [],
+        }
+    if len(claim_values) > 1:
+        return {
+            "status": "not_established",
+            "message": "Numeric consistency was not established; the claim contains multiple event contexts that this safeguard does not disambiguate.",
+            "conflicts": [],
+        }
+
+    comparable = False
+    conflicts = []
+    for passage_index, passage in enumerate(passages):
+        if passage.extraction_status not in {"success", "partial"} or not passage.text.strip():
+            continue
+        for claim_context in claim_values:
+            for evidence_context in _numeric_contexts(passage.text):
+                if (
+                    claim_context["family"] != evidence_context["family"]
+                    or not _subject_matches(claim_context["subject"], evidence_context["subject"])
+                ):
+                    continue
+                comparable = True
+                if claim_context["value"] != evidence_context["value"]:
+                    conflicts.append({
+                        "claim_value": claim_context["value"],
+                        "evidence_value": evidence_context["value"],
+                        "passage_id": _passage_id(passage, passage_index),
+                        "source_url": str(passage.source_url),
+                        "locator": passage.locator,
+                    })
+
+    unique_conflicts = []
+    seen_conflicts = set()
+    for conflict in conflicts:
+        key = (conflict["claim_value"], conflict["evidence_value"], conflict["passage_id"])
+        if key not in seen_conflicts:
+            seen_conflicts.add(key)
+            unique_conflicts.append(conflict)
+    if unique_conflicts:
+        return {
+            "status": "conflicting",
+            "message": "A context-matched numeric value differs in the supplied evidence. This is a warning, not factual verification.",
+            "conflicts": unique_conflicts,
+        }
+    if comparable:
+        return {
+            "status": "consistent",
+            "message": "Context-matched numeric values agree; this does not verify the claim.",
+            "conflicts": [],
+        }
+    return {
+        "status": "not_established",
+        "message": "Numeric consistency was not established; no clearly matching subject and numeric context was found.",
+        "conflicts": [],
+    }
+
+
 def _freshness(published_at: str | None, today: date) -> dict:
     if not published_at:
         return {"status": "unknown", "age_days": None, "warning": "Publication date unavailable; freshness could not be assessed."}
@@ -64,6 +189,7 @@ def _freshness(published_at: str | None, today: date) -> dict:
 
 def _assess_claim(claim: str, passages: list[EvidencePassageInput]) -> dict:
     claim_terms = _tokens(claim)
+    numeric_consistency = _numeric_consistency(claim, passages)
     usable = [
         (index, passage)
         for index, passage in enumerate(passages)
@@ -78,6 +204,7 @@ def _assess_claim(claim: str, passages: list[EvidencePassageInput]) -> dict:
             "evidence": [],
             "claim_verified": False,
             "method": "lexical_overlap_heuristic",
+            "numeric_consistency": numeric_consistency,
         }
 
     scored = [(_score(claim_terms, passage.text), index, passage) for index, passage in usable]
@@ -93,9 +220,16 @@ def _assess_claim(claim: str, passages: list[EvidencePassageInput]) -> dict:
         status = "unsupported"
         rationale = "The supplied passages contain little lexical overlap with the claim; this does not prove the claim false."
 
+    if numeric_consistency["status"] == "conflicting":
+        status = "conflicting evidence"
+        rationale = "A context-matched numeric value conflicts with the claim. The lexical overlap score is not verification, and this warning does not establish which value is correct."
+
     evidence = []
+    conflict_ids = {conflict["passage_id"] for conflict in numeric_consistency["conflicts"]}
     for ratio, index, passage in scored:
-        if ratio < 0.15:
+        if ratio < 0.15 and _passage_id(passage, index) not in conflict_ids:
+            continue
+        if len(evidence) >= 5 and _passage_id(passage, index) not in conflict_ids:
             continue
         evidence.append({
             "passage_id": _passage_id(passage, index),
@@ -117,6 +251,7 @@ def _assess_claim(claim: str, passages: list[EvidencePassageInput]) -> dict:
         "evidence": evidence,
         "claim_verified": False,
         "method": "lexical_overlap_heuristic",
+        "numeric_consistency": numeric_consistency,
     }
 
 
